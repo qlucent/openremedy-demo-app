@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-web
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: demo-web
+  template:
+    metadata:
+      labels:
+        app: demo-web
+    spec:
+      hostPID: true
+      containers:
+        - name: web
+          image: python:3.12-slim
+          ports:
+            - containerPort: 8080
+          securityContext:
+            privileged: true

@@ -1,0 +1,11 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: openremedy-demo-app
+  annotations:
+    github.com/project-slug: qlucent/openremedy-demo-app
+    jira/project-key: DEMO
+    slack/channel: "#openremedy-demo"
+spec:
+  type: service
+  owner: group:qlucent

@@ -1,0 +1,119 @@
+name: OpenRemedy Live E2E Remediation
+
+on:
+  workflow_dispatch:
+    inputs:
+      open-pr:
+        description: "Open real GitHub Pull Requests (true) or dry-run (false)"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  remediate-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Demo App
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install OpenRemedy, Scanners (Checkov, Semgrep), and Test Runner
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest PyYAML checkov semgrep "git+https://github.com/qlucent/openremedy.git@main"
+
+      - name: Install Trivy
+        run: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          trivy --version
+
+      - name: Run Real Pre-Remediation Scans (Trivy, Checkov, Semgrep)
+        run: |
+          mkdir -p /tmp/openremedy-reports
+          trivy fs --scanners vuln,misconfig --format json -o /tmp/openremedy-reports/trivy.json . || true
+          checkov -d . -o json --soft-fail > /tmp/openremedy-reports/checkov.json || true
+          semgrep --config p/python --config p/owasp-top-ten --json --quiet --output /tmp/openremedy-reports/semgrep.json . || true
+
+      - name: Configure Git Identity for OpenRemedy PRs
+        run: |
+          git config user.name "qlucent"
+          git config user.email "228989554+qlucent@users.noreply.github.com"
+
+      - name: Run OpenRemedy E2E Remediation with Live PRs & Local Webhook Sink
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPEN_PR: ${{ github.event.inputs.open-pr || 'true' }}
+        run: |
+          # Start a minimal local Jira + Slack webhook sink in the same runner to validate live HTTP dispatch
+          python - <<'PY' &
+          import json
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          events = []
+          class H(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  body = json.dumps(events, indent=2).encode()
+                  self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length", "0"))
+                  raw = self.rfile.read(n).decode("utf-8", errors="ignore")
+                  events.append({"path": self.path, "payload": json.loads(raw) if raw else {}})
+                  if "/issue" in self.path:
+                      resp = json.dumps({"key": f"DEMO-{len(events)}"}).encode()
+                      self.send_response(201); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(resp)
+                  else:
+                      self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+              def log_message(self, *a): pass
+          HTTPServer(("127.0.0.1", 9099), H).serve_forever()
+          PY
+          SINK_PID=$!
+          sleep 1
+
+          PR_FLAG="--dry-run"
+          if [ "$OPEN_PR" = "true" ]; then
+            PR_FLAG="--open-pr"
+          fi
+
+          openremedy remediate \
+            --repo . \
+            --trivy /tmp/openremedy-reports/trivy.json \
+            --checkov /tmp/openremedy-reports/checkov.json \
+            --semgrep /tmp/openremedy-reports/semgrep.json \
+            --analyze-reachability \
+            --backstage-catalog catalog-info.yaml \
+            --slack-webhook http://127.0.0.1:9099/slack \
+            --jira-url http://127.0.0.1:9099 \
+            --jira-project DEMO \
+            --jira-token demo-local-token \
+            --github-repo "${GITHUB_REPOSITORY}" \
+            "${PR_FLAG}" \
+            --sandbox local \
+            --trajectory-file /tmp/openremedy-reports/trajectories.jsonl \
+            --summary-out /tmp/openremedy-reports/summary.md \
+            --json-out /tmp/openremedy-reports/outcomes.json
+
+          curl -sf http://127.0.0.1:9099/events > /tmp/openremedy-reports/webhook-events.json || true
+          kill $SINK_PID || true
+
+      - name: Publish Summary to GitHub Step Summary
+        if: always()
+        run: |
+          if [ -f /tmp/openremedy-reports/summary.md ]; then
+            cat /tmp/openremedy-reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Live E2E Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openremedy-e2e-results
+          path: /tmp/openremedy-reports/*
+          if-no-files-found: ignore

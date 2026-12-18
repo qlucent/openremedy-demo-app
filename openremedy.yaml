@@ -1,0 +1,19 @@
+min_severity: medium
+max_prs_per_run: 8
+max_retries: 2
+max_diff_lines: 300
+skip_unfixed_packages: true
+skip_unreachable: false
+auto_assign_codeowners: true
+
+blocked_paths:
+  - ".github/workflows/**"
+
+semver:
+  patch: open_pr
+  minor: open_pr
+  major: open_pr
+
+ownership:
+  backstage_catalogs:
+    - "catalog-info.yaml"

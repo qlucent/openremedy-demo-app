@@ -1,0 +1,4 @@
+name: python
+tool: pytest
+build_cmd: "python -m py_compile app/loader.py"
+test_cmd: "python -m pytest -v"
