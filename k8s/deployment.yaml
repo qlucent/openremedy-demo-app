@@ -13,11 +13,41 @@ spec:
       labels:
         app: demo-web
     spec:
-      hostPID: true
+      hostPID: false
       containers:
-        - name: web
-          image: python:3.12-slim
-          ports:
-            - containerPort: 8080
-          securityContext:
-            privileged: true
+      - name: web
+        image: python:3.12-slim
+        ports:
+        - containerPort: 8080
+        securityContext:
+          privileged: false
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 10001
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+        imagePullPolicy: Always
+        livenessProbe:
+          tcpSocket: &id001
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 15
+        readinessProbe:
+          tcpSocket: *id001
+          initialDelaySeconds: 10
+          periodSeconds: 15
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
